@@ -5,20 +5,48 @@ RUN a2enmod rewrite && a2enmod headers
 RUN echo 'ServerName localhost' > /etc/apache2/conf-available/servername.conf && \
     a2enconf servername
 
-RUN apt-get update && apt-get install -y \
+# PHP extensions
+# The -dev libraries are needed only to compile, so they are installed and removed in one layer; the libraries
+# the extensions use at run time are kept. An image built on this one that compiles another extension
+# has to install the -dev libraries for it.
+# gd - with WebP; exif - photo orientation from phones; bcmath - arbitrary precision math (e.g. google/photos-library)
+# mbstring - not included in the official php:8.6 image (it was in 8.5)
+# OPcache is compiled into PHP 8.6, so it is not installed as an extension.
+RUN set -eux; \
+    savedAptMark="$(apt-mark showmanual)"; \
+    apt-get update; \
+    apt-get install -y --no-install-recommends \
+        zlib1g-dev \
+        libzip-dev \
+        libfreetype6-dev \
+        libjpeg62-turbo-dev \
+        libpng-dev \
+        libwebp-dev \
+        libicu-dev \
+        libonig-dev; \
+    docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp; \
+    docker-php-ext-install -j"$(nproc)" gd pdo_mysql mysqli intl zip exif bcmath mbstring; \
+    apt-mark auto '.*' > /dev/null; \
+    apt-mark manual $savedAptMark > /dev/null; \
+    ldd "$(php-config --extension-dir)"/*.so \
+        | awk '/=>/ { so = $(NF-1); if (index(so, "/usr/local/") == 1) next; gsub("^/(usr/)?", "", so); printf "*%s\n", so }' \
+        | sort -u | xargs -r dpkg-query --search | awk 'sub(":$", "", $1) { print $1 }' | sort -u \
+        | xargs -r apt-mark manual; \
+    apt-get purge -y --auto-remove -o APT::AutoRemove::RecommendsImportant=false; \
+    rm -rf /var/lib/apt/lists/*; \
+    # fails when PHP prints a warning, e.g. that an extension misses its library
+    err="$(php --version 3>&1 1>&2 2>&3)"; \
+    [ -z "$err" ]
+
+# tools
+RUN apt-get update && apt-get install -y --no-install-recommends \
     vim \
+    xxd \
+    less \
     git \
-    curl \
+    openssh-client \
     zip \
     unzip \
-    zlib1g-dev \
-    libzip-dev \
-    libfreetype6-dev \
-    libjpeg62-turbo-dev \
-    libpng-dev \
-    libwebp-dev \
-    libicu-dev \
-    libonig-dev \
     sendmail \
     && rm -rf /var/lib/apt/lists/*
 
@@ -29,23 +57,6 @@ RUN curl -sS https://getcomposer.org/installer | php -- --install-dir=/usr/local
 RUN echo "sendmail_path=/usr/sbin/sendmail -t -i" >> /usr/local/etc/php/conf.d/sendmail.ini
 RUN sed -i '/#!\/bin\/sh/aservice sendmail restart' /usr/local/bin/docker-php-entrypoint
 RUN sed -i '/#!\/bin\/sh/aecho "$(hostname -i)\t$(hostname) $(hostname).localhost" >> /etc/hosts' /usr/local/bin/docker-php-entrypoint
-
-# GD (with WebP)
-RUN docker-php-ext-configure gd --with-freetype --with-jpeg --with-webp && \
-    docker-php-ext-install gd
-
-# php database
-RUN docker-php-ext-install pdo_mysql && \
-    docker-php-ext-install mysqli && \
-    docker-php-ext-enable mysqli && \
-    docker-php-ext-configure intl && \
-    docker-php-ext-install intl
-
-# php libs
-# exif - photo orientation from phones; bcmath - arbitrary precision math (e.g. google/photos-library)
-# mbstring - not included in the official php:8.6 image (it was in 8.5); needs libonig-dev
-# OPcache is compiled into PHP 8.6, so it is not installed as an extension.
-RUN docker-php-ext-install zip exif bcmath mbstring
 
 # pear/pecl - not included in the official php:8.6 image (it was in 8.5); the installer ships with the PHP source
 RUN docker-php-source extract && \
