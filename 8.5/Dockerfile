@@ -1,4 +1,4 @@
-FROM php:8.5.13-apache
+FROM php:8.5.14-apache
 RUN a2enmod rewrite && a2enmod headers
 
 # Silences "Could not reliably determine the server's fully qualified domain name"
