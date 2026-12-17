@@ -53,3 +53,36 @@ RUN docker-php-source extract && \
     docker-php-source delete && \
     echo 'include_path=".:/usr/local/lib/php"' > /usr/local/etc/php/conf.d/pear.ini && \
     pecl version
+
+# Friendlier command line for "docker exec -it <container> bash": colors, history, aliases.
+# Only interactive bash reads this file, so Apache, PHP and scripts are not affected.
+RUN cat >> /etc/bash.bashrc <<'EOF'
+
+# UTF-8, so that accented characters can be typed and edited
+export LANG="${LANG:-C.UTF-8}"
+
+eval "$(dircolors -b)"
+alias ls='ls --color=auto'
+alias ll='ls -alFh'
+alias grep='grep --color=auto'
+
+shopt -s checkwinsize histappend
+# a command starting with a space is left out of the history (passwords)
+HISTCONTROL=ignoreboth
+HISTSIZE=10000
+HISTFILESIZE=20000
+if [ "$(id -u)" = 0 ]; then
+    user_color=31
+    PROMPT_COMMAND='history -a'
+else
+    user_color=32
+    # kept in memory only: the home of www-data is /var/www, next to the web files
+    unset HISTFILE
+fi
+PS1="\[\e[1;${user_color}m\]\u@\h\[\e[0m\]:\[\e[1;34m\]\w\[\e[0m\]\\$ "
+unset user_color
+
+# arrow up/down search the history by what is already typed
+bind '"\e[A": history-search-backward'
+bind '"\e[B": history-search-forward'
+EOF
